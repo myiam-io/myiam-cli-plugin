@@ -1,6 +1,6 @@
 ---
 name: myiam
-description: myiam-cli로 MyIAM 서비스 설정(로그인 방법, 약관, 정책, 사용자 필드·커스텀 가입 정보, UI 테마, 로그인·가입 화면 문구, OAuth2 클라이언트, API 설정)을 관리한다. 서비스 설정을 읽기/생성/수정/삭제/순서변경 하거나, 소속 조직(테넌트)·등급·멤버나 MyIAM과의 서비스 합의(약관 직접 관리) 상태를 조회하거나, SDK 연동에 필요한 .env 값(service_uid, client_id, redirect uri, api/issuer URL)을 얻거나, 인증/대상 서비스 선택이 필요하거나, 서비스를 처음 만들고 API Key·Client Secret을 발급받는 방법을 안내해야 할 때 사용한다.
+description: myiam-cli로 MyIAM 서비스 설정(로그인 방법, 약관, 정책, 사용자 필드·커스텀 가입 정보, UI 테마, 로그인·가입 화면 문구, OAuth2 클라이언트, API 설정, 2단계 인증 정책)을 관리한다. 서비스 설정을 읽기/생성/수정/삭제/순서변경 하거나, 소속 조직(테넌트)·등급·멤버나 MyIAM과의 서비스 합의(약관 직접 관리) 상태를 조회하거나, SDK 연동에 필요한 .env 값(service_uid, client_id, redirect uri, api/issuer URL)을 얻거나, 인증/대상 서비스 선택이 필요하거나, 서비스를 처음 만들고 API Key·Client Secret을 발급받는 방법을 안내하거나, 앱에 MyIAM 로그인·가입 콜백·회원 탈퇴·계정 관리 화면(비밀번호·프로필·패스키·2단계 인증)을 붙이거나 로그인 오류의 원인을 찾을 때 사용한다.
 ---
 
 # MyIAM CLI
@@ -9,7 +9,9 @@ MyIAM 서비스의 관리자 패널 설정을 터미널에서 관리한다. 관�
 
 이 CLI를 사용하려면 먼저 [myiam.io](https://myiam.io)에 가입해 관리할 서비스를 보유하고 있어야 한다 — 가입 및 서비스 생성은 웹 콘솔에서만 가능하며, CLI는 이미 존재하는 서비스의 설정만 관리한다.
 
-MyIAM 서비스 자체(개념, 패널 필드별 의미 등)에 대한 전체 문서는 https://myiam.io/llms-full.txt 참고 — 이 스킬은 CLI 사용법만 다룬다.
+MyIAM 서비스 자체(개념, 패널 필드별 의미 등)에 대한 문서 목차는 https://myiam.io/llms.txt, 전체를 한 파일로 받으려면 https://myiam.io/llms-full.txt(약 500KB) — 이 스킬은 CLI 사용법과, 설정에 맞춰 [앱 쪽에서 무엇을 읽고 구현할지](#회원-흐름을-구현할-때-읽을-문서)만 다룬다.
+
+**myiam.io 문서를 직접 읽을 때는 주소 끝에 `.md`를 붙인다**(`https://myiam.io/docs/quickstart/react.md`). `.md` 없는 주소는 JavaScript로 그리는 화면이라 웹 조회 도구로 받으면 본문이 없다. 사용자에게 링크로 줄 때는 `.md`를 뗀 주소를 준다.
 
 ## 설정 (패널 명령 전에 반드시 필요)
 
@@ -147,7 +149,7 @@ SPA·모바일처럼 시크릿을 숨길 수 없는 앱은 PKCE 퍼블릭 클라
 | `settings.client.require-proof-key` | `true` | 선택 |
 | Client Secret | 발급 불필요(앱에 둘 수 없음) | 웹 콘솔에서 발급 필수 |
 
-`scopes`에 **`offline_access`가 없으면 refresh token이 발급되지 않아** access token이 만료되는 순간 로그아웃된 것처럼 보인다 — `authorization_grant_types`에도 `refresh_token`이 같이 있어야 한다.
+`scopes`에 **`offline_access`가 없으면 refresh token이 발급되지 않아** access token이 만료되는 순간 로그아웃된 것처럼 보인다 — `authorization_grant_types`에도 `refresh_token`이 같이 있어야 한다. 퍼블릭 클라이언트는 인가 요청에 `scope=offline_access`와 `prompt=consent`를 함께 보내야 받는다 — SDK는 자동으로 붙이고, 주소를 직접 만드는 앱이 `prompt=consent`를 빠뜨리면 로그인은 되는데 `refresh_token`만 없다.
 
 ```bash
 myiam-cli oc update --auth-methods none \
@@ -168,6 +170,7 @@ myiam-cli service main read --preview              # 로컬 브라우저 대시�
 
 myiam-cli service information read                 # svc info read — 정보·푸터·가입/탈퇴 설정 + 화면 문구
 myiam-cli service information update --from-stdin   # label, title, meta, footer, register_user, deregister_user, login, term_consent
+                                                     # mfa(2단계 인증 정책)도 여기서 — 아래 참고
                                                      # footer: footerNtype은 "path"(어떤 service policy의 bare path, 예 "terms") 또는 "link"(외부 URL); footerNtitle(LanguageText)은 필수 — 약관(term)은 path가 없어 footer에 못 넣는다, 넣으려면 정책으로도 만들 것
 
 myiam-cli service ui read                           # 테마, 색상, 브랜딩
@@ -233,14 +236,66 @@ myiam-cli service env      # 등록 확인
 
 | 프레임워크 | 문서 |
 |---|---|
-| Next.js (서버 SDK) | https://myiam.io/docs/quickstart/nextjs |
-| React·SPA (클라이언트 SDK) | https://myiam.io/docs/quickstart/react |
-| Expo / React Native | https://myiam.io/docs/quickstart/expo |
-| Flutter | https://myiam.io/docs/quickstart/flutter |
-| Spring Boot | https://myiam.io/docs/quickstart/spring-boot |
-| 그 밖의 웹 프레임워크 | https://myiam.io/docs/sdk/web/server (서버) · https://myiam.io/docs/sdk/web/client (브라우저) |
+| Next.js (서버 SDK) | https://myiam.io/docs/quickstart/nextjs.md |
+| React·SPA (클라이언트 SDK) | https://myiam.io/docs/quickstart/react.md |
+| Expo / React Native | https://myiam.io/docs/quickstart/expo.md |
+| Flutter | https://myiam.io/docs/quickstart/flutter.md |
+| Spring Boot | https://myiam.io/docs/quickstart/spring-boot.md |
+| 그 밖의 웹 프레임워크 | https://myiam.io/docs/sdk/web/server.md (서버) · https://myiam.io/docs/sdk/web/client.md (브라우저) |
 
-Vue·NestJS·iOS·Android quickstart는 아직 준비 중이라 내용이 없다 — 이 경우 위 Web SDK 레퍼런스를 대신 읽는다. 문서 전체를 한 번에 받고 싶으면 https://myiam.io/llms-full.txt, 목차만 필요하면 https://myiam.io/llms.txt.
+Vue·NestJS·iOS·Android quickstart는 아직 준비 중이라 내용이 없다 — 이 경우 위 Web SDK 레퍼런스를 대신 읽는다.
+
+#### 회원 흐름을 구현할 때 읽을 문서
+
+quickstart는 로그인·로그아웃까지다. 가입에 서비스 단계를 끼우거나, 계정 관리·탈퇴 화면을 열거나, 오류 원인을 찾을 때는 아래 문서를 먼저 읽는다. **가운데 열의 설정이 맞아야 문서의 코드가 동작하므로 CLI로 설정부터 확인한다.**
+
+| 하려는 일 | 먼저 볼 설정 (CLI) | 문서 |
+|---|---|---|
+| 로그인·가입 주소 직접 만들기, SNS 바로 가기(`provider`), 화면 언어(`lang`), 로그아웃 주소 | `oc read`의 `redirect_uris`·`post_logout_redirect_uris`·`scopes` | https://myiam.io/docs/flow/authorize.md |
+| 로그인 방법과 2단계 인증이 회원에게 어떻게 보이는지 | `svc lt list`, `svc info read`의 `mfa` | https://myiam.io/docs/flow/login-methods.md |
+| 초대 코드 확인·가입 승인·서비스 DB에 회원 만들기(가입 콜백), SNS 원본 정보 | `svc info read`의 `register_user` | https://myiam.io/docs/flow/signup.md |
+| 가입 항목 추가, 초대 코드·유입 경로 실어 보내기(`custom_fields`) | `svc field list` | https://myiam.io/docs/flow/custom-fields.md |
+| 약관 동의·재동의, 약관·처리방침 페이지를 사이트에 iframe으로 넣기 | `service term list`, `service policy list` | https://myiam.io/docs/flow/terms-policies.md |
+| 비밀번호·이메일·프로필·패스키·2단계 인증 화면 열기 | 아래 "계정 관리 화면" | https://myiam.io/docs/flow/user-actions.md |
+| 회원 탈퇴 (자동/서비스가 확정) | `svc info read`의 `deregister_user`, `oc read`의 `post_logout_redirect_uris` | https://myiam.io/docs/flow/deregister.md |
+| 오류 화면·콜백 오류·토큰 오류의 원인 찾기 | 아래 "오류 화면" | https://myiam.io/docs/flow/errors.md |
+| 개인정보 암호화·저장 위치·감사 로그·관리자 권한 설명 | — | https://myiam.io/docs/flow/operations.md |
+
+API 필드는 https://myiam.io/docs/api.md 에 있다.
+
+**가입·탈퇴 콜백은 "끝난 뒤"가 아니라 "확정되기 전"에 온다.** 콜백 URL로 `?token=`이 오면 서비스 **서버**가 API Key로 완료 API를 불러야 다음으로 넘어가고, 부르지 않으면 가입·탈퇴가 일어나지 않는다.
+
+| 콜백 | 켜는 설정 | 완료 API | 토큰 유효 시간 |
+|---|---|---|---|
+| 가입 준비 (약관 동의 뒤, 정보 입력 전) | `register_user.manual_prepare` + `prepare_callback_url` | `prepare/complete` | 30분 |
+| 수동 가입 (정보 입력 뒤, 계정 생성 전) | `register_user.manual_signup` + `signup_callback_url` | `register/complete` | 30분 |
+| 수동 탈퇴 (본인 확인 뒤) | `deregister_user.auto_deregister: false` + `deregister_callback_url` | `deregister/complete` | 15분 |
+
+- 며칠 걸리는 가입 심사에는 쓸 수 없다(토큰 만료). 가입은 바로 끝내고 승인 전 이용을 서비스가 막게 한다.
+- `signup_callback_url`은 로그인 콜백(`redirect_uris`)과 다른 주소로 둔다 — 같으면 한 화면이 `code`와 `token`을 함께 받는다.
+- 일부 요청만 수동 가입을 건너뛰려면 `register_user.allow_auto_signup_override`를 켜고 요청에 `auto_signup=true`를 붙인다(서버 없는 앱 등). 약관 동의·정보 입력 화면은 그대로 나온다.
+- 네 주소는 CLI가 보내기 전에 검사한다: `custom_link`는 http(s)만, 콜백 3종은 앱 스킴(`myapp://...`)도 된다. `httsp://` 같은 오타와 `javascript:` 등은 `INPUT_ERROR`다.
+
+**계정 관리 화면은 만들지 않는다.** 서비스 서버가 회원의 Access Token과 API Key로 `POST /api/v0/user/prepare/{type}`를 부르고, 응답의 `redirect_url`(15분 유효, 누를 때마다 새로 받는다)로 회원을 보낸다. 조건이 안 맞으면 400이다.
+
+| `type` | 조건 |
+|---|---|
+| `edit-profile` | 항상 (`edit_params.fields`로 보여 줄 항목만 고른다) |
+| `set-password`, `reset-password`, `edit-email` | 비밀번호가 있는 회원 — SNS로만 가입한 회원에게는 버튼을 감춘다 |
+| `passkey` | `svc lt list`에 `PASSKEY`가 있을 때 |
+| `mfa` | `mfa.policy`가 `OFF`가 아닐 때 |
+| `deregister` | 항상. 단 `complete_redirect_url`이 `post_logout_redirect_uris`에 **등록돼 있어야** 한다 — 아니면 탈퇴는 끝났는데 로그아웃 단계에서 400으로 멈춘다 |
+
+**오류 화면 — 인가 요청이 틀리면 앱으로 돌아오지 않고 MyIAM 화면(400)에서 멈춘다.** 앱 코드로는 잡을 수 없으니 화면 문구로 설정을 찾는다.
+
+| 보이는 것 | 할 일 |
+|---|---|
+| "서비스 연동 설정에 Redirect URL이 등록되지 않았습니다." | `redirect_uris`가 비어 있다 → `oc update --redirect-uris ...` |
+| "서비스 연동 설정을 확인해 주세요." | 앱이 보낸 주소를 `oc read`와 대조 — `client_id`, `redirect_uri`(글자 그대로), `scopes`에 없는 scope, 퍼블릭 클라이언트의 `code_challenge`(S256) 누락, `authorization_code` 그랜트 |
+| 로그아웃에서 400 | `logout_redirect_uri`를 `post_logout_redirect_uris`에 등록 |
+| 콜백에 `error=access_denied` | 회원이 가입을 취소한 것 — 오류로 다루지 말고 첫 화면으로 |
+| 토큰 응답 `invalid_grant` | 코드 재사용·만료, `redirect_uri`/`code_verifier` 불일치, refresh token 만료 → 다시 로그인. 콜백 새로고침으로 같은 코드를 두 번 교환하면 이미 받은 토큰까지 무효가 된다 |
+| 토큰 응답 `invalid_client` / `unauthorized_client` | `client_authentication_methods`·Client Secret / `refresh_token` 그랜트 확인 |
 
 #### 회원가입이 끝난 뒤의 동작은 서비스 설정이 정한다 — `register_user`
 
@@ -270,6 +325,31 @@ myiam-cli svc info read | jq '{data: (.data | .register_user.auto_login = true)}
 `register_user.provide_sns_raw_data`(기본 OFF)를 켜면 SNS 가입 때 SNS가 준 사용자 정보를 MyIAM이 회원 정보로 옮기기 전 그대로(프로필 이미지·연령대처럼 MyIAM이 저장하지 않는 값 포함) 고객사 서버가 가입 전에 받을 수 있다 — 준비 콜백(`prepare_callback_url`)이나 가입 콜백(`signup_callback_url`)으로 받은 토큰으로 `POST /api/v0/account/register/info`(헤더 `My-Key`·`My-Service`, 본문 `{"token"}`)를 부르면 `sns_type`·`sns_raw_data`가 온다. `provide_profile_data`와는 별개 설정이고, 수동 가입·수동 준비 중 하나로 토큰을 받는 구성이어야 쓸 곳이 있다. 켜기 전에 시작된 가입과 아이디·비밀번호 가입은 `null`, 가입을 마친 토큰은 404, 설정이 꺼져 있으면 400(`SNS raw data is not provided`)이다. 매핑하지 않은 개인정보가 담기므로 사용자가 그 값이 필요하다고 할 때만 켠다.
 
 SNS 가입은 채울 것이 없으면 정보 입력 화면 없이 바로 가입되고, 이메일 인증만 남으면 인증 화면만 뜬다. 비어 있는 선택 필드가 하나라도 있으면 입력 화면이 뜬다 — "SNS 가입에서 입력 화면이 왜 나오나"는 `svc field list`의 선택 항목부터 본다. 가입 때 묻지 않을 선택 필드는 `section: 0`으로 옮기면 세지 않는다([사용자 필드](#사용자-필드-service-field) 참고).
+
+#### 2단계 인증 정책을 바꾼다 — `mfa`
+
+비밀번호·이메일 코드·소셜 로그인 뒤에 인증 앱(TOTP)의 6자리 코드를 한 번 더 묻는 설정이다. 로그인 화면 안에서 끝나므로 앱의 로그인 코드는 바뀌지 않는다.
+
+| 필드 | 기본값 | 뜻 |
+|---|---|---|
+| `policy` | `OPTIONAL` | `OFF` 묻지 않음(회원 관리 화면도 닫힘, 등록 정보는 보관) / `OPTIONAL` 인증 앱을 등록한 회원에게만 / `REQUIRED` 전원 — 미등록 회원은 다음 로그인 중에 등록해야 한다 |
+| `allow_email_otp` | `false` | 이메일 코드로도 통과하게 한다. 인증 앱은 항상 허용. 이메일 코드로 로그인한 회원에게는 쓰지 않는다 |
+| `prompt_enroll` | `false` | `OPTIONAL`일 때만 — 미등록 회원에게 로그인 직후 등록을 권하는 화면(건너뛸 수 있음) |
+
+```bash
+myiam-cli svc info read | jq '.data.mfa'
+myiam-cli svc info read | jq '{data: (.data | .mfa.policy = "REQUIRED")}' \
+  | myiam-cli svc info update --from-stdin
+```
+
+- **`REQUIRED`나 `OFF`로 바꾸면 전 회원의 로그인이 달라진다. 실행하기 전에 그 영향을 알리고 사용자의 확인을 받는다**(콘솔도 확인 창을 띄운다). 변경은 감사 로그에 남는다.
+- **`OPTIONAL`은 정책만으로는 아무도 등록하지 않는다.** 회원이 등록할 길은 앱이 열어 주는 [`mfa` 화면](#회원-흐름을-구현할-때-읽을-문서)이나 `prompt_enroll`뿐이다 — 둘 중 무엇을 쓸지 사용자에게 묻는다.
+- 패스키로 로그인한 회원에게는 묻지 않는다(패스키의 [사용자 확인](#로그인-타입-service-login-type-별칭-svc-lt)이 켜진 기본 설정에서).
+- **"회원이 휴대폰을 잃어버려 로그인을 못 한다"는 요청은 정책(`mfa.policy`)을 끄는 일이 아니다** — 전 회원에게 영향을 준다. 먼저 복구 코드가 남아 있는지 묻고, 없으면 그 회원만 콘솔에서 초기화하도록 안내한다. 등록 상태 조회와 초기화는 CLI에 없다.
+  - 회원 uid를 알면 `myiam-cli console /user/detail/<uid>`(등록 상태와 초기화 버튼이 있는 상세 화면), 모르면 `myiam-cli console user`로 목록을 연다.
+  - 콘솔에서 고른 서비스는 `service use`와 별개다 — 화면의 서비스명이 맞는지 먼저 확인하게 한다.
+  - 초기화는 소유자·관리자만 할 수 있고 되돌릴 수 없다. 회원 본인임을 어떻게 확인했는지 사유에 적어야 하며 감사 로그에 남는다. **본인 확인과 초기화는 사람이 한다** — 사유를 지어내거나 콘솔 버튼·API를 대신 누르거나 부르지 않는다.
+- `read`에 `mfa`가 없으면 이 기능 이전의 CLI이거나 서버다. 이때 보낸 값은 에러 없이 버려지므로 CLI 업데이트를 안내한다.
 
 #### 로그인·가입 화면의 문구를 바꾼다 — 화면 문구
 
@@ -319,6 +399,13 @@ myiam-cli svc lt sns-defaults SNS_KAKAO             # 인증 불필요; Naver/Ka
 **SNS 비밀값은 쓰기 전용이다.** `read`/`list`에는 `client_secret`·`apple_private_key`가 나오지 않고 `secrets.has_client_secret`/`has_apple_private_key`로 저장 여부만 보인다. 비우거나 빼고 `update`하면 저장된 값이 그대로 남으므로, `read` 결과를 그대로 되보내도 비밀값이 지워지지 않는다. 값을 바꿀 때만 `--client-secret`(또는 stdin에 새 값)을 준다. 비밀값을 대화에 붙여 달라고 요청하지 말고, 사용자가 직접 명령을 실행하게 한다.
 
 **IDP(아이디·비밀번호) 규칙**은 `data.idp`의 `username`(`1 ≤ min_length ≤ max_length ≤ 96`)·`password`(`1 ≤ min_length ≤ max_length ≤ 128`, `max_length` ≥ 켠 `require_*` 개수)다. 길이는 최소·최대를 같이 보낸다 — 하나를 빼면 0으로 나가 `VALIDATION_ERROR`로 막힌다. `password.disallow_username`(기본 켬)은 새 비밀번호에 아이디의 연속 4자 이상이 들어가면 거절한다 — 이미 쓰던 비밀번호의 로그인은 막지 않는다. 끌 때는 `read` 결과에서 `false`로 바꿔 보낸다.
+
+**패스키 사용자 확인**은 `data.passkey.require_user_verification`(기본 켬, 값이 없어도 켬)이다. 켜져 있으면 패스키 로그인·등록 때 지문·얼굴·PIN을 반드시 거치고, 그래서 [2단계 인증](#2단계-인증-정책을-바꾼다--mfa)을 따로 묻지 않는다. 끄면 사용자 확인이 없는 오래된 보안키로도 로그인되지만 패스키 로그인에도 2단계 인증을 묻는다 — 그런 보안키를 쓰는 회원이 로그인하지 못한다는 문의가 있을 때만, 사용자에게 확인하고 끈다.
+
+```bash
+myiam-cli svc lt read <uid> | jq '{data: (.data | .data.passkey.require_user_verification = false)}' \
+  | myiam-cli svc lt update --from-stdin
+```
 
 `method`(IDP/EMAIL_OTP/PASSKEY/SNS_NAVER/SNS_KAKAO/SNS_GOOGLE/SNS_APPLE)는 생성 시 고정된다. SNS_* 방식은 `sns-defaults` 값이 자동으로 채워지며, `--client-id`/`--client-secret` 또는 `--from-stdin`의 `data.oauth2`로 재정의할 수 있다. 기본값이 없어 직접 넣어야 하는 값은 `sns-defaults` 출력의 `user_provided_fields`에 나온다 — `SNS_APPLE`은 client_id/client_secret 외에 `apple_team_id`/`apple_key_id`/`apple_private_key`(developer.apple.com)도 필요하고, 이 셋은 플래그가 없어 `svc lt read <uid> | jq ... | svc lt update <uid> --from-stdin`으로만 넣는다 (stdin은 패널 전체를 대체하므로 반드시 `read` 결과에서 시작).
 
@@ -556,8 +643,8 @@ echo '{"data":{"label":"부서","field_type":"CUSTOM","field_key":"department","
 1. **최초 설정** → `login` (자동 선택된 서비스가 없으면 `service list` → `service use <uid>`). `service list`가 빈 배열(`[]`)을 반환하면 아직 [myiam.io](https://myiam.io)에 가입해 관리할 서비스를 만들지 않은 것이다 — CLI 명령을 더 시도하지 말고 [서비스를 처음 만드는 경우](#서비스를-처음-만드는-경우--웹-콘솔에서-생성--api-key-발급) 순서대로 `myiam-cli console new-service`로 콘솔을 열어 서비스 생성·API Key 발급을 안내한 뒤, 완료되면 다시 `service list`로 확인한다.
 2. **앱 개발 시작** → (a) 신규 서비스면 웹 콘솔에서 API Key 발급([절차](#서비스를-처음-만드는-경우--웹-콘솔에서-생성--api-key-발급)) — Client Secret은 (c)에서 서버 클라이언트로 정해졌을 때만 발급, (b) `oc update --redirect-uris ... --post-logout-redirect-uris ...`로 콜백 주소 등록(로컬+배포 함께)하고 같은 값을 앱 코드에도 설정, (c) PKCE 앱이면 `client_authentication_methods=none` + `require-proof-key=true` + `scopes`에 `offline_access`(Client Secret 불필요), 백엔드가 시크릿을 보관하는 서버 앱이면 그때 웹 콘솔에서 Client Secret 발급. 빠뜨리면 순서대로 로그인/로그아웃이 앱으로 못 돌아오거나 토큰 갱신이 안 된다
 3. **SDK 연동 / .env 채우기** → `service env` 한 번 (개발 문서의 값은 여기서 다 나온다; API Key와 서버 클라이언트의 Client Secret만 웹 콘솔 — 넣을 위치는 [표](#발급된-키를-앱에-넣는-위치) 참고)
-4. **인증 코드 작성** → 값을 다 얻었으면 [해당 프레임워크 quickstart 문서를 웹 조회 도구로 읽고](#인증-코드를-쓰기-전에-해당-프레임워크-quickstart-문서를-실제로-읽는다) 그 코드를 기준으로 붙인다. OAuth2 흐름을 직접 구현하지 않는다
-5. **로그인/가입이 끝까지 안 갈 때** → 앱 코드를 뜯기 전에 셋을 순서대로 본다 — (a) `oc read`의 `redirect_uris`가 앱이 실제로 보내는 주소와 글자 단위로 같은지, (b) [`svc info read`의 `register_user`](#회원가입이-끝난-뒤의-동작은-서비스-설정이-정한다--register_user)에서 `auto_login`이 꺼져 있거나 `manual_signup`이 켜져 있지 않은지, (c) `oc read`의 `scopes`에 `offline_access`와 `authorization_grant_types`에 `refresh_token`이 있는지
+4. **인증 코드 작성** → 값을 다 얻었으면 [해당 프레임워크 quickstart 문서를 웹 조회 도구로 읽고](#인증-코드를-쓰기-전에-해당-프레임워크-quickstart-문서를-실제로-읽는다) 그 코드를 기준으로 붙인다. OAuth2 흐름을 직접 구현하지 않는다. 가입 콜백·계정 관리 화면·탈퇴는 [회원 흐름 문서](#회원-흐름을-구현할-때-읽을-문서)를 이어서 읽는다
+5. **로그인/가입이 끝까지 안 갈 때** → MyIAM 오류 화면에서 멈췄으면 [화면 문구로 원인을 찾고](#회원-흐름을-구현할-때-읽을-문서), 앱까지 돌아왔으면 앱 코드를 뜯기 전에 셋을 순서대로 본다 — (a) `oc read`의 `redirect_uris`가 앱이 실제로 보내는 주소와 글자 단위로 같은지, (b) [`svc info read`의 `register_user`](#회원가입이-끝난-뒤의-동작은-서비스-설정이-정한다--register_user)에서 `auto_login`이 꺼져 있거나 `manual_signup`이 켜져 있지 않은지, (c) `oc read`의 `scopes`에 `offline_access`와 `authorization_grant_types`에 `refresh_token`이 있는지
 6. **현재 설정 확인** → `service main read`로 개요 대시보드부터 보고, `information`/`ui`/`login-type`/`term`/`policy`/`field`로 세부 진입
 7. **필드 하나만 변경** → 해당 플래그 사용 (예: `service ui update --theme DARK`)
 8. **중첩/복잡한 데이터 변경** → `read | jq '{data:(.data | 수정)}' | update` — `--from-stdin`은 플래그가 있는 명령(`oc`, `information`/`ui`/`api`, `login-type`)에만 붙인다. `policy`/`term`/`field`/`*-detail`의 `update`에 붙이면 `unknown flag`
@@ -572,7 +659,7 @@ echo '{"data":{"label":"부서","field_type":"CUSTOM","field_key":"department","
 - 서비스 생성/파기, 운영자 역할 초대/승인, 소유자 이전 — 되돌리기 어렵거나 사람 간 권한 위임이 필요한 작업, 관리자 콘솔 전용
 - 조직(테넌트) 쓰기 동작 대부분 — 생성·삭제·복구·등급변경 요청(플랫폼 승인 필요), 결제/사업자 정보(개인정보), 멤버 초대·역할 변경·소유권 이관, 서비스 이동/양수도. CLI에 있는 쓰기는 `tenant update`(이름·아이콘)뿐이다
 - 약관 개정 고지 등 대량 메일 발송 — 발송 건수를 사람이 직접 확인·입력해야 하는 되돌릴 수 없는 작업
-- 최종 서비스 가입자(회원) 관리 — 이 CLI는 서비스의 "설정"을 다루는 도구이지 "가입자"를 다루는 도구가 아니다
+- 최종 서비스 가입자(회원) 관리 — 이 CLI는 서비스의 "설정"을 다루는 도구이지 "가입자"를 다루는 도구가 아니다. 회원의 2단계 인증 초기화(사유 필수, 감사 로그)도 여기 든다 — `console user`
 
 이 목록에 있는 작업을 요청받으면 명령을 찾지 말고 **관리자 콘솔에서 수행해야 한다고 안내**한다. 조회 명령(`tenant read`/`request list`/`member list`, `svc agreement read`)으로 현재 상태와 요청 결과를 확인해주는 것까지가 CLI의 역할이다.
 
